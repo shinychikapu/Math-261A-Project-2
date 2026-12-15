@@ -1,0 +1,337 @@
+---
+title: "How Is Health-Care Supply Related to Medicare Spending per Beneficiary?"
+author: "Gia Thy Le"
+date: "2026-12-13"
+bibliography: references.bib
+echo: false
+warning: false
+thanks: "Github link for project: [Math 261A Project 2 Link](https://github.com/shinychikapu/Math-261A-Project-2)"
+format: pdf
+editor: visual
+---
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(knitr)
+library(np)
+options(np.messages = FALSE)
+
+data_path <- "../data/counties.csv"
+vars <- c("spending", "risk", "pcp", "beds", "dual", "income", "ma", "rural", "m")
+has_data <- file.exists(data_path) &&
+  all(vars %in% names(read_csv(data_path, n_max = 0, show_col_types = FALSE)))
+
+if (has_data) {
+  counties_all <- read_csv(data_path, show_col_types = FALSE)
+  counties <- counties_all |>
+    drop_na(all_of(vars)) |>
+    mutate(log_spending = log(spending))
+}
+```
+
+## I. Abstract
+
+Medicare spending per beneficiary varies widely across US counties, and the local supply of health care may be one reason. Using 2024 data on 3,093 counties, I fit a weighted least squares model of log standardized spending on primary care physicians and hospital beds, controlling for beneficiary health, socioeconomic and geographic factors, and Medicare Advantage participation. Holding the other predictors constant, 10 more physicians per 100,000 residents are associated with about 0.5% lower spending (95% CI: 0.3% to 0.6% lower), and one more hospital bed per 1,000 residents with about 0.6% higher spending (95% CI: 0.5% to 0.7% higher). The two types of supply are therefore related to spending in opposite directions, but both associations are small.
+
+## II. Introduction
+
+I chose this topic because I am interested in health care analytics, and Medicare publishes detailed spending data for every county. Standardized spending per beneficiary varies a lot between counties, and this paper looks at whether the local supply of health care is part of the reason. Simple comparisons between counties can be misleading because counties also differ in health, income, and other factors, so I account for these differences. The research question is: *Holding beneficiary health and socioeconomic factors constant, how does expected standardized Medicare spending per beneficiary differ between counties with more versus fewer primary care physicians and hospital beds?*
+
+I fit a weighted least squares model of log spending using 3,093 counties. Counties with more primary care physicians have slightly lower expected spending, and counties with more hospital beds have slightly higher expected spending. Both differences are small, so supply alone explains little of why spending varies. Section III describes the data, Section IV the methods, Section V the results, and Section VI discusses the findings and limitations.
+
+## III. Data
+
+The observational unit is a US county in 2024. I merged five public sources by county code:
+
+- **Spending:** Centers for Medicare & Medicaid Services (CMS) Geographic Variation file [@cms_geovar_2024]
+- **Risk scores:** CMS Medicare Shared Savings Program file [@cms_risk_2024]
+- **Physicians and hospital beds:** Health Resources and Services Administration (HRSA) Area Health Resources Files [@hrsa_ahrf]
+- **Income:** American Community Survey (ACS) [@census_acs5]
+- **Rural status:** US Department of Agriculture (USDA) Rural-Urban Continuum Codes [@usda_rucc_2023]
+
+All variables describe whole counties, so the results do not apply to individual beneficiaries. @tbl-variables defines each variable.
+
+| Variable         | Definition                                                                                         | Source            |
+|:---------------|:----------------------------------------|:---------------|
+| Spending ($S_i$) | Standardized Medicare payments per Original Medicare beneficiary (\$); the response is $\log(S_i)$ | CMS spending file |
+| Risk             | Average CMS risk score; 1 is the national average                                                  | CMS risk file     |
+| PCP              | Primary care physicians per 100,000 residents                                                      | HRSA              |
+| Beds             | Hospital beds per 1,000 residents                                                                  | HRSA              |
+| Dual             | Percent of beneficiaries also eligible for Medicaid                                                | CMS spending file |
+| Income           | Median household income, 2020-2024 (\$10,000s)                                                    | ACS               |
+| MA               | Percent of beneficiaries in Medicare Advantage                                                     | CMS spending file |
+| Rural            | 1 for nonmetro counties, 0 for metro counties                                                      | USDA              |
+| $m_i$            | Number of Original Medicare beneficiaries (county size)                                           | CMS spending file |
+
+: Variables used in the analysis {#tbl-variables}
+
+The response is the standardized Medicare spending per beneficiary. CMS calculates spending from all Original Medicare claims [@cms_geovar_methods] and standardizes it to remove regional price differences, but not differences in health [@cms_geovar_2024]. The predictors fall into three main categories: health-care supply, beneficiary health, and socioeconomic and geographic factors, plus one additional control.
+
+**Health-care supply (PCP, Beds):** These are the predictors of main interest. HRSA takes physician counts from American Medical Association data and bed counts from the American Hospital Association's annual survey [@hrsa_methods]. Before fitting the model, I converted both counts to rates (physicians per 100,000 residents and beds per 1,000 residents) so that supply can be compared across counties of different sizes.
+
+**Beneficiary health (Risk):** I measured health with risk scores from CMS's Medicare Shared Savings Program file [@cms_risk_2024]. These scores use recorded diagnoses and demographics to predict a person's Medicare costs. They cover Original Medicare beneficiaries who generally had a primary care visit that year [@cfr_425], about 84% of the number in the spending file. CMS reports a separate average score for four enrollment groups (end-stage renal disease, disabled, aged with Medicaid, and aged without Medicaid), each scaled so that the group's national average is 1 [@cms_risk_dictionary]. I combined them into one score for each county $i$, weighting each group $g$ by its person-years:
+
+$$\text{Risk}_i = \frac{\sum_{g=1}^{4} \text{size}_{ig} \times \text{score}_{ig}}{\sum_{g=1}^{4} \text{size}_{ig}}$$
+
+A value of 1 means that a county's beneficiaries are predicted to cost about as much as the national average for their enrollment groups. A value above 1 means that they are predicted to cost more because they are older or in poorer health.
+
+**Socioeconomic and geographic factors (Dual, Income, Rural):** Dual is the percent of beneficiaries who were also eligible for Medicaid for at least one month of the year. A higher percentage means that more beneficiaries have low incomes. Income is the median for all households in the county. It is a survey estimate with a typical margin of error of about 7%. Rural is based on the 2023 USDA codes, where codes 4 to 9 are nonmetro counties.
+
+**Other control (MA).** The spending data exclude people in Medicare Advantage. If healthier or sicker people are more likely to choose those plans, the share enrolled affects who remains in the spending data, so I control for it.
+
+**Missing data:** Of 3,143 counties, 50 (1.6%) are missing at least one variable, leaving 3,093. Nine of them make up the entire state of Connecticut. HRSA reports Connecticut's hospital beds by its 8 former counties but its population by the 9 planning regions that replaced them, so bed rates could not be calculated. The other 41 are mostly very small rural counties, many with values that CMS hides for privacy when they are based on fewer than 11 people. The removed counties hold only about 1% of beneficiaries, but the results should not be generalized to Connecticut or to the smallest counties.
+
+```{r}
+#| label: tbl-summary
+#| tbl-cap: "Summary statistics for the counties analyzed. The 25th and 75th columns are percentiles."
+#| eval: !expr has_data
+var_labels <- c(
+  spending = "Spending ($)", risk = "Risk score",
+  pcp = "Physicians per 100,000", beds = "Beds per 1,000",
+  dual = "Dual-eligible (%)", income = "Income ($10,000s)",
+  ma = "Medicare Advantage (%)", rural = "Rural (1 = yes)",
+  m = "Beneficiaries"
+)
+
+counties |>
+  select(all_of(vars)) |>
+  pivot_longer(everything(), names_to = "Variable") |>
+  summarise(
+    Min. = min(value), `25th` = quantile(value, 0.25), Median = median(value),
+    Mean = mean(value), `75th` = quantile(value, 0.75), Max. = max(value),
+    SD = sd(value), .by = Variable
+  ) |>
+  mutate(
+    # Whole numbers for the two large-valued variables, two decimals otherwise.
+    across(where(is.numeric), \(x) if_else(
+      Variable %in% c("spending", "m"),
+      formatC(x, format = "f", digits = 0, big.mark = ","),
+      formatC(x, format = "f", digits = 2)
+    )),
+    Variable = var_labels[Variable]
+  ) |>
+  kable(align = "lrrrrrrr")
+```
+
+@tbl-summary summarizes the 3,093 counties. Spending per beneficiary has a median of \$12,024 and ranges from \$6,045 to \$29,853. I use the natural log of spending as the response, which is common practice for outcomes that are always positive, such as spending or income. It also lets the coefficients be interpreted as approximate percent differences. I leave the predictors untransformed so that they are easier to interpret. Risk scores vary little (SD 0.07) and are centered near the national average of 1. Medicare Advantage participation ranges from 0% to 84.29%, so the share of beneficiaries covered by the spending data differs widely across counties. About 62% of the counties are rural. County size varies the most: the median county has 2,935 Original Medicare beneficiaries, while the largest has 538,417.
+
+## IV. Methods
+
+```{r}
+#| label: fit
+#| include: false
+#| eval: !expr has_data
+model_formula <- log_spending ~ risk + pcp + beds + dual + income + ma + rural
+
+ols_fit <- lm(model_formula, data = counties)
+
+set.seed(123)
+# fit nonparametric variance function onto log(m)
+var_fit <- npreg(residuals(ols_fit)^2 ~ log(m), data = counties)
+# weight = 1/s^2
+counties <- counties |> mutate(w = 1 / fitted(var_fit))
+
+wls_fit <- lm(model_formula, data = counties, weights = w)
+```
+
+### The regression model
+
+For county $i$, the regression model is: 
+
+$$
+\begin{aligned}
+\log(\text{Spending}_i) = {} & \beta_0 + \beta_1 \text{Risk}_i + \beta_2 \text{PCP}_i + \beta_3 \text{Beds}_i + \beta_4 \text{Dual}_i \\
+& + \beta_5 \text{Income}_i + \beta_6 \text{MA}_i + \beta_7 \text{Rural}_i + \varepsilon_i
+\end{aligned}
+$$
+
+where:
+
+- $\text{Spending}_i$: Standardized Medicare payments per Original Medicare beneficiary for county $i$
+- $\text{Risk}_i$: average CMS risk score of beneficiaries in county $i$, where 1 is the national average within enrollment groups and higher values mean higher predicted Medicare costs based on health and age
+- $\text{PCP}_i$: number of primary care physicians per 100,000 residents in county $i$
+- $\text{Beds}_i$: number of hospital beds per 1,000 residents in county $i$
+- $\text{Dual}_i$: percent of beneficiaries also eligible for Medicaid for county $i$
+- $\text{Income}_i$: median household income, 2020-2024, in tens of thousands of dollars for county $i$
+- $\text{MA}_i$: percent of beneficiaries in Medicare Advantage for county $i$
+- $\text{Rural}_i$: 1 for nonmetro counties, 0 for metro counties
+
+### Analysis
+
+#### Hypothesis Tests
+
+The research question asks whether expected spending differs between counties with more versus fewer primary care physicians and hospital beds, holding beneficiary health and socioeconomic factors constant. In the model, $\beta_2$ and $\beta_3$ measure these differences, so I test each one separately:
+
+- **Physicians:** $H_0: \beta_2 = 0$ against $H_a: \beta_2 \neq 0$. Under $H_0$, expected log spending does not differ between counties with different physician rates but the same values of the other predictors.
+- **Hospital beds:** $H_0: \beta_3 = 0$ against $H_a: \beta_3 \neq 0$. Under $H_0$, the same is true for counties with different bed rates.
+
+For each test, the statistic is $t = \hat{\beta}_j / \widehat{\text{SE}}(\hat{\beta}_j)$. If $H_0$ is true and the model assumptions hold, it approximately follows a $t$ distribution with $n - p = 3093 - 8 = 3085$ degrees of freedom. I reject $H_0$ if the p-value is below $\alpha = 0.05$.
+
+#### Confidence Intervals
+
+I also construct 95% confidence intervals (CIs) for $\beta_2$ and $\beta_3$:
+
+$$
+\hat{\beta}_j \pm t_{0.975,\, 3085} \, \widehat{\text{SE}}(\hat{\beta}_j).
+$$
+
+The tests show whether expected spending differs with supply, while the CIs give a range of plausible values for the size of that difference. If the whole interval is below 0, more supply is associated with lower spending, and if it is above 0, more supply is associated with higher spending. A narrower interval means a more precise estimate.
+
+### Weighted Least Squares
+
+In matrix form, the model is $\mathbf{Y} = \mathbf{X}\boldsymbol{\beta} + \boldsymbol{\varepsilon}$. Under the Gauss-Markov assumptions, the errors have mean zero, are uncorrelated, and have equal variance, and ordinary least squares (OLS) is the best linear unbiased estimator. Equal variance is unlikely here because average spending is less precise in counties with fewer beneficiaries. OLS would still be unbiased, but it would no longer have the smallest variance, and its usual standard errors would be unreliable.
+
+I assume independent errors with mean zero and unequal variances:
+
+$$
+\text{Var}(\boldsymbol{\varepsilon}) = \boldsymbol{\Sigma} = \text{diag}(\sigma_1^2, \dots, \sigma_n^2).
+$$
+
+Weighted least squares (WLS) minimizes $\sum_{i=1}^n w_i (Y_i - \mathbf{X}_i^\top \boldsymbol{\beta})^2$, which gives
+
+$$
+\widehat{\boldsymbol{\beta}}_{WLS} = (\mathbf{X}^\top \mathbf{W} \mathbf{X})^{-1} \mathbf{X}^\top \mathbf{W} \mathbf{Y}, \qquad \mathbf{W} = \text{diag}(w_1, \dots, w_n).
+$$
+
+If we choose $\mathbf{W} = \boldsymbol{\Sigma}^{-1}$, by the generalized Gauss-Markov theorem, the weights $w_i = 1/\sigma_i^2$ minimizes the variance of the WLS estimator $\widehat{\boldsymbol{\beta}}_{WLS}$
+
+
+The true variances are unknown, so I estimate them in three steps:
+
+1. Fit the model by OLS and save the residuals $e_i$.
+2. Use kernel regression, fit with the `npreg()` function in R [@hayfield_np_2008], to model $e_i^2$ as a smooth function of $\log(m_i)$, where $m_i$ is the number of Original Medicare beneficiaries. The fitted value $s_i^2$ estimates $\sigma_i^2$. I use county size because averages over more people vary less. I take its log because size is strongly skewed (@fig-size).
+3. Refit the model by WLS with weights $w_i = 1/s_i^2$.
+
+```{r}
+#| label: fig-size
+#| fig-cap: "Distribution of the number of Original Medicare beneficiaries (left) and its natural log (right) across the 3,093 counties."
+#| fig-width: 6.5
+#| fig-height: 3.2
+#| eval: !expr has_data
+par(mfrow = c(1, 2))
+hist(counties$m / 1000, breaks = 40, main = "County size",
+     xlab = "Beneficiaries (thousands)", ylab = "Number of counties",col = "steelblue")
+hist(log(counties$m), breaks = 40, main = "Log county size",
+     xlab = "Log of beneficiaries", ylab = "Number of counties",col = "steelblue")
+```
+
+Because the weights are estimated, the theorem holds only approximately, and the standard errors treat the weights as known.
+
+### Alternative Model
+
+I considered robust regression as an alternative. It assumes the same linear model but is less sensitive to outliers because it replaces the squared error with a loss function $\rho$ that grows more slowly for large errors:
+
+$$
+Q_r = \sum_{i=1}^n \rho(Y_i - \mathbf{X}_i^\top \boldsymbol{\beta}), \qquad
+\rho(u) =
+\begin{cases}
+u^2 & |u| \leq c \\
+2c|u| - c^2 & |u| > c.
+\end{cases}
+$$
+
+This is Huber's loss, which treats errors smaller than $c$ as least squares does and limits the influence of larger ones.
+
+I chose WLS instead and did not fit the robust model. I first fit the model by OLS to see which problem the data have. @fig-ols-variance shows that the squared OLS residuals are much larger on average in small counties, so the main problem is unequal variance. WLS addresses this directly by weighting each county by the inverse of its estimated variance. Huber regression is designed for outliers. It reduces a county's influence because its residual is large, not because its spending average is noisy. After weighting, few outliers remain and the points in @fig-qq stay close to the line, so robust regression is not necessary.
+
+```{r}
+#| label: fig-ols-variance
+#| fig-cap: "Squared OLS residuals by county size, with the variance estimated by kernel regression."
+#| fig-height: 3.6
+#| eval: !expr has_data
+plot_dat <- data.frame(log_m = log(counties$m),
+                       sq_resid = residuals(ols_fit)^2)
+
+ggplot(plot_dat, aes(x = log_m, y = sq_resid)) +
+  geom_point(alpha = 0.2) +
+  geom_line(aes(y = fitted(var_fit), color = "est. variance function")) +
+  geom_line(aes(color = "OLS est. variance"), y = summary(ols_fit)$sigma^2, linetype = "dashed") +
+  xlab("Log of Original Medicare beneficiaries") +
+  ylab("Squared residual") +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  scale_color_manual(name = "", values = c("est. variance function" = "red", "OLS est. variance" = "blue"))
+```
+
+### Model Assumptions and Validation
+
+- **Linearity:** the mean of $Y_i$ is linear in the predictors. I look for curvature in a plot of standardized residuals against fitted values.
+- **Independence:** errors are independent across counties. Neighboring counties may share hospitals and state policies, so this may not fully hold and is treated as a limitation.
+- **Error variance:** WLS allows unequal variances but requires accurate weights. I check the standardized residuals plot after fitting the model. If the weights are appropriate, the standardized residuals should have roughly constant spread.
+- **Normality:** this matters mainly for tests and intervals. I check it with a normal Q-Q plot after fitting the model.
+
+### Software
+
+I conducted the analysis in R using RStudio [@R-core-2025]. I cleaned and merged the data with the `tidyverse` packages [@tidyverse2019] and downloaded the income data with `tidycensus` [@tidycensus2026]. I fit the OLS and WLS models with the `lm()` function and estimated the variance function with `npreg()` from the `np` package [@hayfield_np_2008]. I made the figures with `ggplot2` and base R, made the tables with `knitr` [@knitr2015], and rendered the report as a PDF with Quarto [@quarto2025].
+
+## V. Results
+
+```{r}
+#| label: tbl-regression
+#| tbl-cap: "Weighted least squares estimates with 95% confidence intervals"
+#| eval: !expr has_data
+broom::tidy(wls_fit, conf.int = TRUE) |>
+  transmute(
+    Term = term, Estimate = estimate, `Std. Error` = std.error,
+    `t value` = statistic, `p-value` = format.pval(p.value, digits = 3, eps = 0.001),
+    Lower = conf.low, Upper = conf.high
+  ) |>
+  kable(digits = c(0, 5, 5, 2, 0, 5, 5))
+```
+
+@tbl-regression shows the WLS estimates. 
+
+**Physicians:** I reject the null hypothesis ($p < 0.001$). There is enough evidence that expected log spending differs between counties with different physician rates holding the other predictors constant. The estimated coefficient for primary care physicians per 100,000 residents is -0.00046. Holding the other predictors constant, one more primary care physician per 100,000 residents is associated with a decrease of 0.00046 in expected log spending. This corresponds to spending changing by a multiplicative factor of $\exp(-0.00046) \approx 0.9995$, or about 0.05% lower. The 95% CI for $\beta_2$ is (-0.00058, -0.00033). Holding the other predictors constant, an increase of one primary care physician per 100,000 residents corresponds to spending per beneficiary changing by a multiplicative factor between $\exp(-0.00058) \approx 0.9994$ and $\exp(-0.00033) \approx 0.9997$, or about 0.03% to 0.06% lower.
+
+**Hospital beds:** I reject the null hypothesis ($p < 0.001$). There is enough evidence that expected log spending differs between counties with different hospital bed rates, holding the other predictors constant. The estimated coefficient for hospital beds per 1,000 residents is 0.00602. Holding the other predictors constant, one more hospital bed per 1,000 residents is associated with an increase of 0.00602 in expected log spending. This corresponds to spending changing by a multiplicative factor of $\exp(0.00602) \approx 1.006$, or about 0.6% higher. The 95% CI for $\beta_3$ is (0.00472, 0.00731). Holding the other predictors constant, an increase of one hospital bed per 1,000 residents corresponds to spending per beneficiary changing by a multiplicative factor between $\exp(0.00472) \approx 1.005$ and $\exp(0.00731) \approx 1.007$, or about 0.5% to 0.7% higher.
+
+### Diagnostics
+
+@fig-residuals shows a roughly constant spread of standardized residuals, which supports the WLS weights. However, the few counties with the highest fitted values mostly fall below zero, so the model tends to overpredict their spending.
+
+```{r}
+#| label: fig-residuals
+#| fig-cap: "Standardized residuals versus fitted values"
+#| eval: !expr has_data
+# rstandard() accounts for the weights; resid() does not.
+diagnostics <- tibble(fitted = fitted(wls_fit), residual = rstandard(wls_fit))
+
+ggplot(diagnostics, aes(x = fitted, y = residual)) +
+  geom_point(alpha = 0.3) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "red") +
+  theme_minimal() +
+  labs(x = "Fitted values", y = "Standardized residuals")
+```
+
+The points in @fig-qq follow the line closely, with slightly heavy tails. The normality assumption is therefore reasonable, and with 3,093 counties, small rises in the tails should have little effect on the tests and confidence intervals.
+
+```{r}
+#| label: fig-qq
+#| fig-cap: "Normal Q-Q plot of standardized residuals"
+#| eval: !expr has_data
+ggplot(diagnostics, aes(sample = residual)) +
+  geom_qq() + 
+  geom_qq_line(color = "red") +
+  xlab("Theoretical quantile (Normal distribution)") +
+  ylab("Sample quantile") + 
+  ggtitle("Quantile-quantile plot of residuals") +
+  theme_minimal()
+```
+
+The diagnostics show no serious violations of the linearity, variance, or normality assumptions, so the hypothesis tests and CIs are reasonable to use. The main caution is independence, which these plots cannot check, so I treat it as a limitation.
+
+The research question asks how expected standardized Medicare spending per beneficiary differs between counties with more versus fewer primary care physicians and hospital beds. Both null hypotheses are rejected ($p < 0.001$), and neither 95% CI contains 0. Holding beneficiary health, socioeconomic factors, and the other predictors constant, counties with more primary care physicians have slightly lower expected spending, while counties with more hospital beds have slightly higher expected spending.
+
+For example, a county with 68.9 physicians per 100,000 residents (the 75th percentile in @tbl-summary) has 43.6 more than a county with 25.3 (the 25th percentile). Holding the other predictors constant, this difference corresponds to spending per beneficiary changing by a multiplicative factor of $\exp(43.6 \times -0.00046) \approx 0.980$, or about 2.0% lower (95% CI: 1.4% to 2.5% lower). Likewise, a county with 3.19 hospital beds per 1,000 residents (the 75th percentile) has 2.68 more than a county with 0.51 (the 25th percentile). This corresponds to a multiplicative factor of $\exp(2.68 \times 0.00602) \approx 1.016$, or about 1.6% higher spending (95% CI: 1.3% to 2.0% higher).
+
+## VI. Discussion
+
+This paper examined how standardized Medicare spending per beneficiary differs with the supply of primary care physicians and hospital beds. I used 2024 data on 3,093 US counties and fit a WLS model of log spending that controls for beneficiary health, socioeconomic and geographic factors, and Medicare Advantage participation.
+
+Holding these factors constant, counties with more primary care physicians have slightly lower expected spending, and counties with more hospital beds have slightly higher expected spending. Therefore, the type of supply appears to matter, not only the amount. One possible explanation is that primary care helps prevent costly hospital stays, while available beds lead to more hospital use, but this study does not test these explanations. Both associations are small: moving from the 25th to the 75th percentile of supply corresponds to a difference of about 2% in spending.
+
+The study has several limitations. The data are observational, so the results do not show that changing supply would change spending. They describe counties, not individual beneficiaries. The results also may not apply to Connecticut or to the smallest counties, which were excluded because of missing data. Residents may also travel to other counties for care, so local supply may not match the care they receive. Neighboring counties may have correlated errors, which could make the standard errors too small. The risk score depends on recorded diagnoses, so it may not fully capture residents’ health. Finally, the linear model fits less well for the few counties with the highest fitted values. Future work could use a better measure of health or fit a model that allows neighboring counties to be related.
+
+# References {#refs}
